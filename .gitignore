@@ -1,0 +1,30 @@
+# ── Dependencies ──────────────────────────────────────────────────
+node_modules/
+
+# ── Environment variables — NEVER commit .env ─────────────────────
+.env
+.env.local
+.env.production
+.env.*.local
+
+# ── Build output ──────────────────────────────────────────────────
+dist/
+build/
+
+# ── Logs ──────────────────────────────────────────────────────────
+logs/
+*.log
+npm-debug.log*
+
+# ── Docker volumes ────────────────────────────────────────────────
+postgres_data/
+
+# ── OS / Editor ───────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.vscode/settings.json
+.idea/
+*.swp
+*.swo
+
+backend/src/geodata/provincias/

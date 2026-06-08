@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cat .env)",
+      "Bash(cat backend/.env)",
+      "Bash(grep -r \"DB_\\\\|POSTGRES_\" docker-compose.yml)"
+    ]
+  }
+}
