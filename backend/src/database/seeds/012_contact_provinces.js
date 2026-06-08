@@ -18,50 +18,51 @@ const logger = require('../../shared/utils/logger');
 //
 // Idempotent: skips if any contact already has province_id set.
 
-// ─── Province population distribution (IDs from 011_provinces_gis.js) ────────
-// Flat array of 100 slots → province_id = SLOTS[contactIndex % 100]
-const SLOTS = [
-  // Buenos Aires (id=15, code=06) — 38 slots
-  15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,
-  15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,
-  // Córdoba (id=7, code=14) — 8 slots
-  7,7,7,7,7,7,7,7,
-  // Santa Fe (id=3, code=82) — 8 slots
-  3,3,3,3,3,3,3,3,
-  // CABA (id=1, code=02) — 7 slots
-  1,1,1,1,1,1,1,
-  // Mendoza (id=19, code=50) — 4 slots
-  19,19,19,19,
-  // Tucumán (id=4, code=90) — 4 slots
-  4,4,4,4,
-  // Entre Ríos (id=17, code=30) — 3 slots
-  17,17,17,
-  // Salta (id=14, code=66) — 3 slots
-  14,14,14,
-  // Misiones (id=13, code=54) — 3 slots
-  13,13,13,
-  // Chaco (id=9, code=22) — 2 slots
-  9,9,
-  // Corrientes (id=18, code=18) — 2 slots
-  18,18,
-  // Santiago del Estero (id=6, code=86) — 2 slots
-  6,6,
-  // San Juan (id=20, code=70) — 2 slots
-  20,20,
-  // Jujuy (id=5, code=38) — 2 slots
-  5,5,
-  // Río Negro (id=12, code=62) — 2 slots
-  12,12,
+// ─── Province population distribution (INDEC codes, resolved to IDs at runtime) ─
+// Flat array of 100 slots → province_code = SLOT_CODES[contactIndex % 100]
+// Uses province codes instead of hardcoded IDs so the seed works on any DB instance.
+const SLOT_CODES = [
+  // Buenos Aires (code=06) — 38 slots
+  '06','06','06','06','06','06','06','06','06','06','06','06','06','06','06','06','06','06','06',
+  '06','06','06','06','06','06','06','06','06','06','06','06','06','06','06','06','06','06','06',
+  // Córdoba (code=14) — 8 slots
+  '14','14','14','14','14','14','14','14',
+  // Santa Fe (code=82) — 8 slots
+  '82','82','82','82','82','82','82','82',
+  // CABA (code=02) — 7 slots
+  '02','02','02','02','02','02','02',
+  // Mendoza (code=50) — 4 slots
+  '50','50','50','50',
+  // Tucumán (code=90) — 4 slots
+  '90','90','90','90',
+  // Entre Ríos (code=30) — 3 slots
+  '30','30','30',
+  // Salta (code=66) — 3 slots
+  '66','66','66',
+  // Misiones (code=54) — 3 slots
+  '54','54','54',
+  // Chaco (code=22) — 2 slots
+  '22','22',
+  // Corrientes (code=18) — 2 slots
+  '18','18',
+  // Santiago del Estero (code=86) — 2 slots
+  '86','86',
+  // San Juan (code=70) — 2 slots
+  '70','70',
+  // Jujuy (code=38) — 2 slots
+  '38','38',
+  // Río Negro (code=62) — 2 slots
+  '62','62',
   // Remaining 9 provinces — 1 slot each
-  21, // Neuquén
-  11, // Chubut
-  2,  // San Luis
-  23, // Catamarca
-  8,  // La Pampa
-  22, // La Rioja
-  10, // Formosa
-  24, // Santa Cruz
-  16, // Tierra del Fuego
+  '58', // Neuquén
+  '26', // Chubut
+  '74', // San Luis
+  '10', // Catamarca
+  '42', // La Pampa
+  '46', // La Rioja
+  '34', // Formosa
+  '78', // Santa Cruz
+  '94', // Tierra del Fuego
 ];
 // Total: 100 slots
 
@@ -112,6 +113,14 @@ const run = async (client) => {
     return;
   }
 
+  // ── Resolve province codes → IDs from this DB instance ────────────────────
+  const { rows: provRows } = await client.query('SELECT id, code FROM provinces');
+  const codeToId = Object.fromEntries(provRows.map((r) => [r.code, r.id]));
+  const missingCodes = [...new Set(SLOT_CODES)].filter((c) => !codeToId[c]);
+  if (missingCodes.length > 0) {
+    throw new Error(`[seed:contact_provinces] Province codes not found in DB: ${missingCodes.join(', ')}`);
+  }
+
   // ── Fetch all contacts ordered deterministically ───────────────────────────
   const { rows: contacts } = await client.query(
     `SELECT id, started_at FROM contacts WHERE client_id = $1 ORDER BY started_at, id`,
@@ -123,9 +132,9 @@ const run = async (client) => {
   let updated = 0;
 
   for (let i = 0; i < contacts.length; i++) {
-    const contact  = contacts[i];
-    const phase    = getPhase(contact.started_at);
-    const provinceId = SLOTS[i % SLOTS.length];
+    const contact    = contacts[i];
+    const phase      = getPhase(contact.started_at);
+    const provinceId = codeToId[SLOT_CODES[i % SLOT_CODES.length]];
 
     // Deterministic KPI indicators based on phase thresholds + contact index
     const slaMet   = (i % 100) < PHASE_SLA[phase];

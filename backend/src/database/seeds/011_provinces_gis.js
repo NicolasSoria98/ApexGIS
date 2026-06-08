@@ -1,3 +1,4 @@
+const fs   = require('fs');
 const path = require('path');
 
 const REGIONS = [
@@ -9,23 +10,6 @@ const REGIONS = [
   { name: 'Cuyo',         code: 'CUYO' },
   { name: 'Patagonia',    code: 'PAT' },
 ];
-
-const norm = (s) =>
-  s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-
-const getRegionCode = (name) => {
-  const n = norm(name);
-  if (n.includes('ciudad') || n.includes('caba'))                              return 'CABA';
-  if (n === 'buenos aires')                                                     return 'BA';
-  if (['santa fe','cordoba','entre rios','la pampa'].some((p) => n.includes(p))) return 'PAMP';
-  if (['jujuy','salta','tucuman','santiago del estero','catamarca','la rioja']
-      .some((p) => n.includes(p)))                                              return 'NOA';
-  if (['misiones','corrientes','chaco','formosa'].some((p) => n.includes(p)))   return 'NEA';
-  if (['mendoza','san juan','san luis'].some((p) => n.includes(p)))             return 'CUYO';
-  if (['neuquen','rio negro','chubut','santa cruz','tierra del fuego']
-      .some((p) => n.includes(p)))                                              return 'PAT';
-  return null;
-};
 
 module.exports = async (client) => {
   // ── Insert regions (idempotent per code) ────────────────────────────────────
@@ -41,44 +25,31 @@ module.exports = async (client) => {
   }
   console.log('[011] Regions upserted');
 
-  // ── Skip shapefile if provinces already loaded ──────────────────────────────
+  // ── Skip if all 24 provinces already loaded ─────────────────────────────────
   const { rows: pCheck } = await client.query(
     'SELECT COUNT(*)::int AS cnt FROM provinces WHERE geometry IS NOT NULL'
   );
-  if (pCheck[0].cnt > 0) {
+  if (pCheck[0].cnt >= 24) {
     console.log('[011] Province geometries already loaded, skipping');
     return;
   }
+  console.log(`[011] Found ${pCheck[0].cnt}/24 provinces — loading from pre-simplified GeoJSON`);
 
-  // ── Load provinces from IGN shapefile ───────────────────────────────────────
-  let shapefile;
+  // ── Load from pre-simplified GeoJSON (361KB vs 62MB shapefile) ──────────────
+  const geojsonPath = path.join(__dirname, '../../geodata/provinces_simplified.geojson');
+  let featureCollection;
   try {
-    shapefile = require('shapefile');
-  } catch (_) {
-    console.warn('[011] shapefile package not installed — skipping geometry load');
-    return;
-  }
-
-  const shpPath = path.join(__dirname, '../../geodata/provincias/provincia.shp');
-  const dbfPath = path.join(__dirname, '../../geodata/provincias/provincia.dbf');
-
-  let source;
-  try {
-    source = await shapefile.open(shpPath, dbfPath, { encoding: 'ISO-8859-1' });
+    featureCollection = JSON.parse(fs.readFileSync(geojsonPath, 'utf8'));
   } catch (e) {
-    console.warn('[011] Cannot open shapefile:', e.message);
+    console.warn('[011] Cannot read provinces_simplified.geojson:', e.message);
     return;
   }
 
   let inserted = 0;
-  let result;
-  while (!(result = await source.read()).done) {
-    const feature = result.value;
-    const name    = feature.properties.nam;
-    const code    = String(feature.properties.in1 ?? '').padStart(2, '0');
-    const geom    = JSON.stringify(feature.geometry);
-    const regionCode = getRegionCode(name);
-    const regionId   = regionCode ? regionMap[regionCode] : null;
+  for (const feature of featureCollection.features) {
+    const { name, code, regionCode } = feature.properties;
+    const geom     = JSON.stringify(feature.geometry);
+    const regionId = regionCode ? regionMap[regionCode] : null;
 
     await client.query(
       `INSERT INTO provinces (name, code, region_id, geometry)
